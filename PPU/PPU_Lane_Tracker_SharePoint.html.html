@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PPU Lane Tracker</title>
+<script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:#0e0f0c;--surface:#171810;--card:#1e1f17;--border:#2e2f24;
+    --accent:#c8e850;--accent2:#e8a830;--text:#e8e8e0;--muted:#7a7b6e;
+    --danger:#e85030;--shipper:#4a9e6e;--receiver:#4a7abe;--enduser:#9e6a4a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;font-size:14px;min-height:100vh}
+  header{background:var(--surface);border-bottom:1px solid var(--border);padding:0 32px;display:flex;align-items:center;justify-content:space-between;height:64px;position:sticky;top:0;z-index:100}
+  .logo{display:flex;align-items:baseline;gap:10px}
+  .logo-title{font-family:'Syne',sans-serif;font-size:22px;font-weight:800;color:var(--accent);letter-spacing:-0.5px}
+  .logo-sub{font-family:'DM Mono',monospace;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
+  .header-right{display:flex;gap:10px;align-items:center}
+  .user-pill{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border);border-radius:20px;padding:5px 12px 5px 8px;font-size:12px;color:var(--muted)}
+  .user-avatar{width:22px;height:22px;border-radius:50%;background:var(--accent);color:#0e0f0c;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700}
+  .sync-indicator{display:flex;align-items:center;gap:6px;font-family:'DM Mono',monospace;font-size:11px;color:var(--muted)}
+  .sync-dot{width:6px;height:6px;border-radius:50%;background:var(--muted)}
+  .sync-dot.syncing{background:var(--accent2);animation:pulse 1s infinite}
+  .sync-dot.ok{background:var(--shipper)}
+  .sync-dot.error{background:var(--danger)}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
+  .btn{padding:8px 16px;border-radius:6px;border:none;cursor:pointer;font-family:'DM Sans',sans-serif;font-size:13px;font-weight:500;transition:all 0.15s}
+  .btn-primary{background:var(--accent);color:#0e0f0c}
+  .btn-primary:hover{background:#d4f060;transform:translateY(-1px)}
+  .btn-primary:disabled{opacity:0.4;cursor:not-allowed;transform:none}
+  .btn-ghost{background:transparent;color:var(--muted);border:1px solid var(--border)}
+  .btn-ghost:hover{border-color:var(--accent);color:var(--accent)}
+  .toolbar{padding:16px 32px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border);background:var(--surface)}
+  .search-wrap{position:relative;flex:1;min-width:240px;max-width:400px}
+  .search-wrap svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
+  .search-input{width:100%;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:9px 12px 9px 38px;color:var(--text);font-family:'DM Sans',sans-serif;font-size:13px;outline:none;transition:border-color 0.15s}
+  .search-input:focus{border-color:var(--accent)}
+  .search-input::placeholder{color:var(--muted)}
+  .stats-bar{margin-left:auto;display:flex;gap:20px;align-items:center}
+  .stat{display:flex;flex-direction:column;align-items:center;gap:1px}
+  .stat-num{font-family:'Syne',sans-serif;font-size:18px;font-weight:800;color:var(--accent);line-height:1}
+  .stat-label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;font-family:'DM Mono',monospace}
+  .stat-divider{width:1px;height:28px;background:var(--border)}
+  .lanes-container{padding:24px 32px}
+  .lane-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:16px}
+  .lane-card{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;transition:border-color 0.2s,transform 0.2s;cursor:pointer;animation:fadeUp 0.3s ease both}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+  .lane-card:hover{border-color:var(--accent);transform:translateY(-2px)}
+  .lane-card.expanded{border-color:var(--accent)}
+  .lane-header{padding:14px 18px;display:flex;align-items:center;gap:12px;background:rgba(255,255,255,0.02);border-bottom:1px solid var(--border)}
+  .lane-num{font-family:'DM Mono',monospace;font-size:11px;color:var(--muted);background:var(--surface);padding:3px 7px;border-radius:4px;border:1px solid var(--border);min-width:36px;text-align:center}
+  .lane-title{flex:1;font-weight:500;font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .badge{font-size:10px;font-family:'DM Mono',monospace;padding:3px 7px;border-radius:4px;font-weight:500;text-transform:uppercase}
+  .badge-type{background:rgba(232,168,48,0.15);color:var(--accent2);border:1px solid rgba(232,168,48,0.3)}
+  .badge-panels{background:rgba(200,232,80,0.1);color:var(--accent);border:1px solid rgba(200,232,80,0.25)}
+  .lane-badges{display:flex;gap:6px}
+  .lane-body{padding:14px 18px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+  .party-block{display:flex;flex-direction:column;gap:4px}
+  .party-role{font-size:10px;font-family:'DM Mono',monospace;text-transform:uppercase;letter-spacing:0.5px;font-weight:500}
+  .role-shipper{color:var(--shipper)}.role-receiver{color:var(--receiver)}.role-enduser{color:var(--enduser)}
+  .party-name{font-weight:500;font-size:13px;color:var(--text);line-height:1.3}
+  .party-addr{font-size:11px;color:var(--muted)}
+  .lane-expanded{display:none;border-top:1px solid var(--border);padding:16px 18px;gap:16px;flex-wrap:wrap}
+  .lane-card.expanded .lane-expanded{display:flex}
+  .contact-group{flex:1;min-width:160px;display:flex;flex-direction:column;gap:5px}
+  .contact-role-label{font-size:10px;font-family:'DM Mono',monospace;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:2px}
+  .contact-name{font-weight:500;font-size:13px;color:var(--text)}
+  .contact-detail{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+  .contact-detail a{color:var(--muted);text-decoration:none;transition:color 0.15s}
+  .contact-detail a:hover{color:var(--accent)}
+  .lane-actions{display:flex;gap:8px;width:100%;padding-top:10px;border-top:1px solid var(--border);margin-top:4px}
+  .btn-sm{padding:6px 12px;font-size:12px}
+  .btn-danger{background:transparent;color:var(--danger);border:1px solid rgba(232,80,48,0.3)}
+  .btn-danger:hover{background:rgba(232,80,48,0.1);border-color:var(--danger)}
+  .btn-edit{background:transparent;color:var(--accent2);border:1px solid rgba(232,168,48,0.3)}
+  .btn-edit:hover{background:rgba(232,168,48,0.1);border-color:var(--accent2)}
+  .state-screen{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:60vh;gap:16px;text-align:center;padding:40px}
+  .state-title{font-family:'Syne',sans-serif;font-size:24px;font-weight:800}
+  .state-sub{color:var(--muted);max-width:600px;line-height:1.6;font-size:14px}
+  .spinner{width:36px;height:36px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin 0.7s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:200;align-items:center;justify-content:center;padding:20px}
+  .modal-overlay.open{display:flex}
+  .modal{background:var(--card);border:1px solid var(--border);border-radius:16px;width:100%;max-width:720px;max-height:90vh;overflow-y:auto;padding:28px}
+  .modal-title{font-family:'Syne',sans-serif;font-size:20px;font-weight:800;margin-bottom:24px;color:var(--accent)}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px}
+  .form-section-title{grid-column:1/-1;font-size:11px;font-family:'DM Mono',monospace;text-transform:uppercase;letter-spacing:1px;color:var(--muted);padding-bottom:6px;border-bottom:1px solid var(--border);margin-top:8px}
+  .form-group{display:flex;flex-direction:column;gap:6px}
+  .form-group.full{grid-column:1/-1}
+  label{font-size:11px;color:var(--muted);font-family:'DM Mono',monospace;text-transform:uppercase;letter-spacing:0.5px}
+  input,textarea,select{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-family:'DM Sans',sans-serif;font-size:13px;outline:none;transition:border-color 0.15s;width:100%}
+  input:focus,textarea:focus,select:focus{border-color:var(--accent)}
+  textarea{resize:vertical;min-height:70px}
+  select option{background:var(--card)}
+  .modal-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:24px;padding-top:16px;border-top:1px solid var(--border)}
+  .toast{position:fixed;bottom:24px;right:24px;background:var(--accent);color:#0e0f0c;padding:12px 20px;border-radius:8px;font-weight:500;font-size:13px;z-index:300;transform:translateY(80px);opacity:0;transition:all 0.3s cubic-bezier(0.34,1.56,0.64,1)}
+  .toast.show{transform:translateY(0);opacity:1}
+  .toast.error{background:var(--danger);color:#fff}
+  @media(max-width:600px){.lane-grid,.lane-body,.form-grid{grid-template-columns:1fr}header,.toolbar,.lanes-container{padding-left:16px;padding-right:16px}.stats-bar{display:none}}
+</style>
+</head>
+<body>
+
+<script>
+const CONFIG = {
+  clientId: "d58dd8cd-897e-46e5-a9c5-289673c21954",
+  tenantId: "cf89ff4a-f53f-4d5a-9996-131757a0f4a9",
+  siteId: "gardianholdings.sharepoint.com,81a408c7-7d27-4630-bb6a-42ad4d2601af,bc8ffa44-9754-43e1-935e-09930e645899",
+  filePath: "PPU/Lanes.xlsx",
+  sheetName: "PPU_Lanes",
+  redirectUri: "https://69bc1c6aacf9050cc18e8e05--mellow-babka-a962e2.netlify.app"
+};
+</script>
+
+<header>
+  <div class="logo">
+    <span class="logo-title">🍅 PPU Lane Tracker</span>
+    <span class="logo-sub">SharePoint Live</span>
+  </div>
+  <div class="header-right">
+    <div class="sync-indicator">
+      <div class="sync-dot" id="syncDot"></div>
+      <span id="syncLabel">Connecting…</span>
+    </div>
+    <div class="user-pill" id="userPill" style="display:none">
+      <div class="user-avatar" id="userAvatar">?</div>
+      <span id="userName"></span>
+    </div>
+    <button class="btn btn-sign" id="authBtn" onclick="handleAuth()" style="display:none">Sign in</button>
+    <button class="btn btn-primary" id="addBtn" onclick="openModal()" disabled>+ Add Lane</button>
+  </div>
+</header>
+
+<div class="toolbar">
+  <div class="search-wrap">
+    <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+    <input class="search-input" id="searchInput" placeholder="Search shippers, receivers, contacts…" oninput="render()">
+  </div>
+  <div class="stats-bar">
+    <div class="stat"><span class="stat-num" id="statLanes">—</span><span class="stat-label">Lanes</span></div>
+    <div class="stat-divider"></div>
+    <div class="stat"><span class="stat-num" id="statPanels">—</span><span class="stat-label">Panels</span></div>
+    <div class="stat-divider"></div>
+    <div class="stat"><span class="stat-num" id="statShippers">—</span><span class="stat-label">Shippers</span></div>
+  </div>
+</div>
+
+<div id="signInScreen" class="state-screen" style="display:none">
+  <div style="font-size:48px">🔐</div>
+  <div class="state-title">PPU Lane Tracker</div>
+  <div class="state-sub">Sign in with your Microsoft work account to access the lane tracker.</div>
+  <button class="btn btn-primary" onclick="handleAuth()" style="padding:12px 28px;font-size:15px;margin-top:8px">Sign in with Microsoft</button>
+</div>
+
+<div id="loadingScreen" class="state-screen">
+  <div class="spinner"></div>
+  <div class="state-sub">Loading lanes from SharePoint…</div>
+</div>
+
+<div id="errorScreen" class="state-screen" style="display:none">
+  <div style="font-size:48px">⚠️</div>
+  <div class="state-title">Could not connect</div>
+  <div class="state-sub" id="errorMsg">Make sure you opened this file from SharePoint, not from your computer.</div>
+  <button class="btn btn-primary" onclick="window.location.reload()" style="margin-top:8px">Try again</button>
+</div>
+
+<div class="lanes-container" id="lanesContainer" style="display:none">
+  <div class="lane-grid" id="laneGrid"></div>
+</div>
+
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal">
+    <div class="modal-title" id="modalTitle">Add New Lane</div>
+    <input type="hidden" id="editIdx">
+    <div class="form-grid">
+      <div class="form-section-title">Lane Details</div>
+      <div class="form-group"><label>Type</label><select id="fType"><option value="">—</option><option value="W">W (Whole Peel)</option><option value="D">D (Diced)</option><option value="P">P (Puree)</option></select></div>
+      <div class="form-group"><label># of Panels Shipped</label><input type="number" id="fPanels" placeholder="e.g. 400"></div>
+
+      <div class="form-section-title">Shipper</div>
+      <div class="form-group full"><label>Company Name</label><input id="fShipper" placeholder="Ingomar Packing"></div>
+      <div class="form-group full"><label>Address</label><input id="fShipperAddr"></div>
+      <div class="form-group"><label>Contact Name</label><input id="fShipperContact"></div>
+      <div class="form-group"><label>Phone</label><input id="fShipperPhone"></div>
+      <div class="form-group full"><label>Email</label><input id="fShipperEmail" type="email"></div>
+
+      <div class="form-section-title">Receiver</div>
+      <div class="form-group full"><label>Company Name</label><input id="fReceiver" placeholder="Leave blank if direct"></div>
+      <div class="form-group full"><label>Address</label><input id="fReceiverAddr"></div>
+      <div class="form-group"><label>Contact Name</label><input id="fReceiverContact"></div>
+      <div class="form-group"><label>Phone</label><input id="fReceiverPhone"></div>
+      <div class="form-group full"><label>Email</label><input id="fReceiverEmail" type="email"></div>
+
+      <div class="form-section-title">End User</div>
+      <div class="form-group full"><label>Company Name</label><input id="fEndUser"></div>
+      <div class="form-group full"><label>Address</label><input id="fEndUserAddr"></div>
+      <div class="form-group"><label>Contact Name</label><input id="fEndUserContact"></div>
+      <div class="form-group"><label>Phone</label><input id="fEndUserPhone"></div>
+      <div class="form-group full"><label>Email</label><input id="fEndUserEmail" type="email"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" id="saveBtn" onclick="saveLane()">Save Lane</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let msalInstance = null;
+let account = null;
+let lanes = [];
+let expandedIndex = null;
+let driveIdCache = null;
+let workbook = null;
+
+const msalConfig = {
+  auth: {
+    clientId: CONFIG.clientId,
+    authority: `https://login.microsoftonline.com/${CONFIG.tenantId}`,
+    redirectUri: CONFIG.redirectUri
+  },
+  cache: {
+    cacheLocation: 'localStorage'
+  }
+};
+
+const SCOPES = ['Files.ReadWrite', 'Sites.ReadWrite.All', 'User.Read'];
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+
+const HEADERS = [
+  'ID','Shipper','Shipper Address','Receiver','Receiver Address','End User','End User Address',
+  'Type','Panels Shipped','Shipper Contact','Shipper Phone','Shipper Email',
+  'Receiver Contact','Receiver Phone','Receiver Email',
+  'End User Contact','End User Phone','End User Email'
+];
+
+function safeString(value) {
+  if (value === null || value === undefined) return '';
+  return String(value);
+}
+
+async function init() {
+  try {
+    msalInstance = new msal.PublicClientApplication(msalConfig);
+
+    const redirectResponse = await msalInstance.handleRedirectPromise();
+    if (redirectResponse?.account) {
+      account = redirectResponse.account;
+    }
+
+    const all = msalInstance.getAllAccounts();
+    if (!account && all.length) {
+      account = all[0];
+    }
+
+    if (account) {
+      await onSignedIn();
+    } else {
+      document.getElementById('loadingScreen').style.display = 'none';
+      document.getElementById('signInScreen').style.display = 'flex';
+    }
+  } catch (e) {
+    console.error('MSAL init error:', e);
+    showFatalError('Auth error: ' + e.message);
+  }
+}
+
+async function handleAuth() {
+  if (!msalInstance) return;
+
+  try {
+    await msalInstance.loginRedirect({
+      scopes: SCOPES,
+      prompt: 'select_account'
+    });
+  } catch (e) {
+    console.error('Login error:', e);
+    showToast('Sign-in failed: ' + e.message, true);
+  }
+}
+
+async function onSignedIn() {
+  const name = account?.name || account?.username || 'User';
+  document.getElementById('userPill').style.display = 'flex';
+  document.getElementById('userName').textContent = safeString(name).split(' ')[0];
+  document.getElementById('userAvatar').textContent = safeString(name).charAt(0).toUpperCase() || '?';
+  document.getElementById('addBtn').disabled = false;
+
+  setSyncStatus('syncing', 'Loading…');
+  document.getElementById('signInScreen').style.display = 'none';
+  document.getElementById('loadingScreen').style.display = 'flex';
+  document.getElementById('errorScreen').style.display = 'none';
+
+  await loadLanes();
+}
+
+async function getToken() {
+  if (!account) {
+    throw new Error('No signed-in account found.');
+  }
+
+  try {
+    const r = await msalInstance.acquireTokenSilent({
+      scopes: SCOPES,
+      account,
+      forceRefresh: true
+    });
+    return r.accessToken;
+  } catch (e) {
+    console.warn('Silent token failed, redirecting for fresh token:', e);
+
+    await msalInstance.acquireTokenRedirect({
+      scopes: SCOPES,
+      account,
+      prompt: 'select_account'
+    });
+
+    return null;
+  }
+}
+
+async function graphJson(path, method = 'GET', body = null, extraHeaders = {}) {
+  const token = await getToken();
+
+  if (!token) {
+    throw new Error('Redirecting for sign-in...');
+  }
+
+  const res = await fetch(GRAPH + path, {
+    method,
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...extraHeaders
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+async function graphBinary(path, method = 'GET') {
+  const token = await getToken();
+
+  if (!token) {
+    throw new Error('Redirecting for sign-in...');
+  }
+
+  const res = await fetch(GRAPH + path, {
+    method,
+    headers: {
+      'Authorization': `Bearer ${token}`
+    }
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+
+  return res.arrayBuffer();
+}
+
+async function graphUploadBinary(path, buffer, contentType) {
+  const token = await getToken();
+
+  if (!token) {
+    throw new Error('Redirecting for sign-in...');
+  }
+
+  const res = await fetch(GRAPH + path, {
+    method: 'PUT',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': contentType
+    },
+    body: buffer
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+
+  return res.json();
+}
+
+async function getDriveId() {
+  if (driveIdCache) return driveIdCache;
+  const drive = await graphJson(`/sites/${CONFIG.siteId}/drive`);
+  driveIdCache = drive.id;
+  return driveIdCache;
+}
+
+async function getDriveItemPath() {
+  const driveId = await getDriveId();
+  const encodedPath = CONFIG.filePath
+    .split('/')
+    .map(part => encodeURIComponent(part))
+    .join('/');
+  return `/drives/${driveId}/root:/${encodedPath}:`;
+}
+
+async function getContentPath() {
+  const driveItemPath = await getDriveItemPath();
+  return `${driveItemPath}/content`;
+}
+
+async function ensureFileExists() {
+  const driveItemPath = await getDriveItemPath();
+  return await graphJson(driveItemPath);
+}
+
+function buildBlankWorkbook() {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([HEADERS]);
+  XLSX.utils.book_append_sheet(wb, ws, CONFIG.sheetName);
+  return wb;
+}
+
+function normalizeLane(row) {
+  return {
+    id: safeString(row[0]),
+    shipper: safeString(row[1]),
+    shipperAddr: safeString(row[2]),
+    receiver: safeString(row[3]),
+    receiverAddr: safeString(row[4]),
+    endUser: safeString(row[5]),
+    endUserAddr: safeString(row[6]),
+    type: safeString(row[7]),
+    panels: safeString(row[8]),
+    shipperContact: safeString(row[9]),
+    shipperPhone: safeString(row[10]),
+    shipperEmail: safeString(row[11]),
+    receiverContact: safeString(row[12]),
+    receiverPhone: safeString(row[13]),
+    receiverEmail: safeString(row[14]),
+    endUserContact: safeString(row[15]),
+    endUserPhone: safeString(row[16]),
+    endUserEmail: safeString(row[17])
+  };
+}
+
+function readSheetRowsFromWorkbook(wb) {
+  let ws = wb.Sheets[CONFIG.sheetName];
+
+  if (!ws) {
+    ws = XLSX.utils.aoa_to_sheet([HEADERS]);
+    wb.Sheets[CONFIG.sheetName] = ws;
+    if (!wb.SheetNames.includes(CONFIG.sheetName)) {
+      wb.SheetNames.push(CONFIG.sheetName);
+    }
+  }
+
+  const rows = XLSX.utils.sheet_to_json(ws, {
+    header: 1,
+    defval: '',
+    blankrows: false
+  });
+
+  if (!rows.length) {
+    return [];
+  }
+
+  const body = rows.slice(1).filter(r => r.some(cell => safeString(cell).trim() !== ''));
+
+  return body.map(normalizeLane).filter(r => r.id);
+}
+
+function writeLanesToWorkbook() {
+  if (!workbook) {
+    workbook = buildBlankWorkbook();
+  }
+
+  const aoa = [HEADERS, ...lanes.map(toRow)];
+  const newSheet = XLSX.utils.aoa_to_sheet(aoa);
+
+  workbook.Sheets[CONFIG.sheetName] = newSheet;
+  if (!workbook.SheetNames.includes(CONFIG.sheetName)) {
+    workbook.SheetNames.push(CONFIG.sheetName);
+  }
+}
+
+async function downloadWorkbook() {
+  try {
+    await ensureFileExists();
+    const buffer = await graphBinary(await getContentPath());
+    workbook = XLSX.read(buffer, { type: 'array' });
+  } catch (e) {
+    const msg = safeString(e.message).toLowerCase();
+    if (msg.includes('itemnotfound') || msg.includes('not found') || msg.includes('resource could not be found')) {
+      workbook = buildBlankWorkbook();
+      await uploadWorkbook();
+      return;
+    }
+    throw e;
+  }
+}
+
+async function uploadWorkbook() {
+  writeLanesToWorkbook();
+
+  const out = XLSX.write(workbook, {
+    bookType: 'xlsx',
+    type: 'array'
+  });
+
+  await graphUploadBinary(
+    await getContentPath(),
+    out,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+}
+
+async function loadLanes() {
+  try {
+    await downloadWorkbook();
+    lanes = readSheetRowsFromWorkbook(workbook);
+
+    setSyncStatus('ok', 'Synced');
+    document.getElementById('loadingScreen').style.display = 'none';
+    document.getElementById('errorScreen').style.display = 'none';
+    document.getElementById('lanesContainer').style.display = 'block';
+    render();
+  } catch (e) {
+    console.error('loadLanes failed:', e);
+    setSyncStatus('error', 'Error');
+    document.getElementById('loadingScreen').style.display = 'none';
+    document.getElementById('lanesContainer').style.display = 'none';
+    document.getElementById('errorScreen').style.display = 'flex';
+    document.getElementById('errorMsg').textContent =
+      'Could not load lanes: ' + safeString(e.message || 'Unknown error');
+  }
+}
+
+function toRow(l) {
+  return [
+    safeString(l.id),
+    safeString(l.shipper),
+    safeString(l.shipperAddr),
+    safeString(l.receiver),
+    safeString(l.receiverAddr),
+    safeString(l.endUser),
+    safeString(l.endUserAddr),
+    safeString(l.type),
+    safeString(l.panels),
+    safeString(l.shipperContact),
+    safeString(l.shipperPhone),
+    safeString(l.shipperEmail),
+    safeString(l.receiverContact),
+    safeString(l.receiverPhone),
+    safeString(l.receiverEmail),
+    safeString(l.endUserContact),
+    safeString(l.endUserPhone),
+    safeString(l.endUserEmail)
+  ];
+}
+
+function esc(value) {
+  return safeString(value)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;');
+}
+
+function getFiltered() {
+  const q = safeString(document.getElementById('searchInput').value).toLowerCase();
+
+  return q
+    ? lanes.filter(l =>
+        [
+          l.shipper,
+          l.receiver,
+          l.endUser,
+          l.shipperContact,
+          l.receiverContact,
+          l.endUserContact
+        ].join(' ').toLowerCase().includes(q)
+      )
+    : [...lanes];
+}
+
+function render() {
+  const fl = getFiltered();
+
+  document.getElementById('statLanes').textContent = fl.length;
+  document.getElementById('statPanels').textContent =
+    fl.reduce((s, l) => s + (parseInt(l.panels, 10) || 0), 0) || '—';
+  document.getElementById('statShippers').textContent =
+    new Set(fl.map(l => l.shipper)).size;
+
+  const grid = document.getElementById('laneGrid');
+
+  if (!fl.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:80px 20px;color:var(--muted)"><div style="font-size:40px;margin-bottom:12px">🔍</div><div style="font-family:'Syne',sans-serif;font-size:20px;color:var(--text)">No lanes found</div></div>`;
+    return;
+  }
+
+  const cb = (role, name, phone, email, cls) => {
+    if (!name && !phone && !email) {
+      return `<div class="contact-group"><div class="contact-role-label ${cls}">${role}</div><div style="color:var(--muted);font-style:italic;font-size:12px">No contact</div></div>`;
+    }
+
+    return `<div class="contact-group"><div class="contact-role-label ${cls}">${role} Contact</div>${name ? `<div class="contact-name">${esc(name)}</div>` : ''}${phone ? `<div class="contact-detail"><svg width="11" height="11" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07A19.5 19.5 0 013.07 9.81 19.79 19.79 0 01.07 1.18 2 2 0 012 .18h3a2 2 0 012 1.72c.127.96.361 1.903.7 2.81a2 2 0 01-.45 2.11L6.09 7.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0122 16.92z"/></svg><a href="tel:${esc(phone)}">${esc(phone)}</a></div>` : ''}${email ? `<div class="contact-detail"><svg width="11" height="11" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg><a href="mailto:${esc(email)}">${esc(email)}</a></div>` : ''}</div>`;
+  };
+
+  grid.innerHTML = fl.map((l, fi) => {
+    const ri = lanes.indexOf(l);
+    const isExp = expandedIndex === ri;
+
+    return `<div class="lane-card${isExp ? ' expanded' : ''}" onclick="toggleCard(${ri},event)" style="animation-delay:${fi * .04}s">
+      <div class="lane-header">
+        <span class="lane-num">#${String(ri + 1).padStart(2, '0')}</span>
+        <span class="lane-title">${esc(l.shipper)} → ${esc(l.endUser || l.receiver)}</span>
+        <div class="lane-badges">${l.type ? `<span class="badge badge-type">${esc(l.type)}</span>` : ''}${l.panels ? `<span class="badge badge-panels">${(parseInt(l.panels, 10) || 0).toLocaleString()} panels</span>` : ''}</div>
+      </div>
+      <div class="lane-body">
+        <div class="party-block"><span class="party-role role-shipper">Shipper</span><span class="party-name">${esc(l.shipper) || '—'}</span><span class="party-addr">${esc(l.shipperAddr)}</span></div>
+        <div class="party-block"><span class="party-role role-receiver">Receiver</span><span class="party-name">${l.receiver ? esc(l.receiver) : '<span style="color:var(--muted);font-style:italic">Direct</span>'}</span><span class="party-addr">${esc(l.receiverAddr)}</span></div>
+        <div class="party-block"><span class="party-role role-enduser">End User</span><span class="party-name">${esc(l.endUser) || '—'}</span><span class="party-addr">${esc(l.endUserAddr)}</span></div>
+      </div>
+      <div class="lane-expanded">
+        ${cb('Shipper', l.shipperContact, l.shipperPhone, l.shipperEmail, 'role-shipper')}
+        ${cb('Receiver', l.receiverContact, l.receiverPhone, l.receiverEmail, 'role-receiver')}
+        ${cb('End User', l.endUserContact, l.endUserPhone, l.endUserEmail, 'role-enduser')}
+        <div class="lane-actions">
+          <button class="btn btn-edit btn-sm" onclick="editLane(${ri})">✏️ Edit</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteLane(${ri})">🗑 Delete</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function toggleCard(idx, e) {
+  if (e.target.closest('.lane-actions')) return;
+  expandedIndex = expandedIndex === idx ? null : idx;
+  render();
+}
+
+function openModal(lane, idx) {
+  document.getElementById('modalTitle').textContent = lane ? 'Edit Lane' : 'Add New Lane';
+  document.getElementById('editIdx').value = idx !== undefined ? idx : '';
+
+  const f = (id, v) => document.getElementById(id).value = safeString(v);
+
+  if (lane) {
+    f('fType', lane.type);
+    f('fPanels', lane.panels);
+    f('fShipper', lane.shipper);
+    f('fShipperAddr', lane.shipperAddr);
+    f('fShipperContact', lane.shipperContact);
+    f('fShipperPhone', lane.shipperPhone);
+    f('fShipperEmail', lane.shipperEmail);
+    f('fReceiver', lane.receiver);
+    f('fReceiverAddr', lane.receiverAddr);
+    f('fReceiverContact', lane.receiverContact);
+    f('fReceiverPhone', lane.receiverPhone);
+    f('fReceiverEmail', lane.receiverEmail);
+    f('fEndUser', lane.endUser);
+    f('fEndUserAddr', lane.endUserAddr);
+    f('fEndUserContact', lane.endUserContact);
+    f('fEndUserPhone', lane.endUserPhone);
+    f('fEndUserEmail', lane.endUserEmail);
+  } else {
+    [
+      'fType','fPanels','fShipper','fShipperAddr','fShipperContact','fShipperPhone','fShipperEmail',
+      'fReceiver','fReceiverAddr','fReceiverContact','fReceiverPhone','fReceiverEmail',
+      'fEndUser','fEndUserAddr','fEndUserContact','fEndUserPhone','fEndUserEmail'
+    ].forEach(id => f(id, ''));
+  }
+
+  document.getElementById('modalOverlay').classList.add('open');
+}
+
+function closeModal() {
+  document.getElementById('modalOverlay').classList.remove('open');
+}
+
+async function saveLane() {
+  const g = id => safeString(document.getElementById(id).value).trim();
+
+  const lane = {
+    type: g('fType'),
+    panels: g('fPanels'),
+    shipper: g('fShipper'),
+    shipperAddr: g('fShipperAddr'),
+    shipperContact: g('fShipperContact'),
+    shipperPhone: g('fShipperPhone'),
+    shipperEmail: g('fShipperEmail'),
+    receiver: g('fReceiver'),
+    receiverAddr: g('fReceiverAddr'),
+    receiverContact: g('fReceiverContact'),
+    receiverPhone: g('fReceiverPhone'),
+    receiverEmail: g('fReceiverEmail'),
+    endUser: g('fEndUser'),
+    endUserAddr: g('fEndUserAddr'),
+    endUserContact: g('fEndUserContact'),
+    endUserPhone: g('fEndUserPhone'),
+    endUserEmail: g('fEndUserEmail')
+  };
+
+  const idxStr = document.getElementById('editIdx').value;
+  const saveBtn = document.getElementById('saveBtn');
+
+  saveBtn.disabled = true;
+  saveBtn.textContent = 'Saving…';
+  setSyncStatus('syncing', 'Saving…');
+
+  try {
+    if (idxStr !== '') {
+      const idx = parseInt(idxStr, 10);
+      lane.id = lanes[idx].id;
+      lanes[idx] = lane;
+      showToast('Lane updated ✓');
+    } else {
+      lane.id = 'lane_' + Date.now();
+      lanes.push(lane);
+      showToast('Lane added ✓');
+    }
+
+    await uploadWorkbook();
+
+    setSyncStatus('ok', 'Synced');
+    closeModal();
+    render();
+  } catch (e) {
+    console.error('saveLane failed:', e);
+    setSyncStatus('error', 'Error');
+    showToast('Save failed: ' + safeString(e.message), true);
+  }
+
+  saveBtn.disabled = false;
+  saveBtn.textContent = 'Save Lane';
+}
+
+function editLane(idx) {
+  openModal(lanes[idx], idx);
+}
+
+async function deleteLane(idx) {
+  if (!confirm('Delete this lane? This cannot be undone.')) return;
+
+  setSyncStatus('syncing', 'Deleting…');
+
+  try {
+    lanes.splice(idx, 1);
+    if (expandedIndex === idx) expandedIndex = null;
+    await uploadWorkbook();
+    showToast('Lane deleted');
+    setSyncStatus('ok', 'Synced');
+    render();
+  } catch (e) {
+    console.error('deleteLane failed:', e);
+    setSyncStatus('error', 'Error');
+    showToast('Delete failed: ' + safeString(e.message), true);
+  }
+}
+
+function setSyncStatus(state, label) {
+  document.getElementById('syncDot').className = 'sync-dot ' + state;
+  document.getElementById('syncLabel').textContent = safeString(label);
+}
+
+function showToast(msg, isError = false) {
+  const t = document.getElementById('toast');
+  t.textContent = safeString(msg);
+  t.className = 'toast show' + (isError ? ' error' : '');
+  setTimeout(() => t.className = 'toast', 3000);
+}
+
+function showFatalError(message) {
+  document.getElementById('loadingScreen').style.display = 'none';
+  document.getElementById('lanesContainer').style.display = 'none';
+  document.getElementById('errorScreen').style.display = 'flex';
+  document.getElementById('errorMsg').textContent = safeString(message);
+}
+
+document.getElementById('modalOverlay').addEventListener('click', e => {
+  if (e.target === e.currentTarget) closeModal();
+});
+
+init();
+</script>
+</body>
+</html>
